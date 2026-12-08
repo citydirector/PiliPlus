@@ -46,6 +46,7 @@ import 'package:PiliPlus/utils/ios/pip_helper.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
+import 'package:PiliPlus/utils/play_debug_log.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
@@ -851,9 +852,18 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       opt['autosync'] = autosync;
     }
 
+    // patch/range-request: 分段 Range 请求，避开 Akamai 对开放式 Range 的 403
+    // FFmpeg >= 8.1 的 http 协议支持 request_size，Range 变成 bytes=off-(off+size-1)
+    opt['stream-lavf-o'] = 'request_size=${PlayDebugLog.requestSize}';
+    // patch/range-request: 完整 mpv 日志，ffmpeg=trace 才能看到 http 请求头
+    await PlayDebugLog.init();
+    opt['log-file'] = await PlayDebugLog.mpvLogFile();
+    opt['msg-level'] = 'ffmpeg=trace';
+    PlayDebugLog.log('player', 'create opt=$opt');
+
     final player = await Player.create(
       configuration: PlayerConfiguration(
-        logLevel: kDebugMode ? .warn : .error,
+        logLevel: .warn,
         options: opt,
       ),
     );
@@ -947,6 +957,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
 
     assert(!isLive || seekTo == null);
+    PlayDebugLog.log(
+      'open',
+      'start=$seekTo live=$isLive video=${dataSource.videoSource} audio=${dataSource.audioSource} extras=$extras',
+    );
     await player.open(
       Media(
         video,
@@ -958,6 +972,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   Future<void>? refreshPlayer() {
+    PlayDebugLog.log('refreshPlayer', 'called');
     if (dataSource is FileSource) {
       return null;
     }
@@ -1106,6 +1121,25 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
           _updatePlaybackState();
         }
       }),
+      stream.log.listen((PlayerLog log) {
+        PlayDebugLog.log(
+          'mpv-${log.level}',
+          '${log.prefix}: ${log.text.trim()} pos=${player.state.position.inMilliseconds}ms buf=${player.state.buffer.inMilliseconds}ms',
+        );
+      }),
+      stream.buffering.listen((bool buffering) {
+        PlayDebugLog.log(
+          'buffering',
+          '$buffering pos=${player.state.position.inMilliseconds}ms buf=${player.state.buffer.inMilliseconds}ms',
+        );
+        if (buffering) PlayDebugLog.flush();
+      }),
+      stream.completed.listen((bool completed) {
+        PlayDebugLog.log(
+          'completed',
+          '$completed pos=${player.state.position.inMilliseconds}ms dur=${player.state.duration.inMilliseconds}ms',
+        );
+      }),
       if (kDebugMode)
         stream.log.listen(((PlayerLog log) {
           if (log.level == 'error' || log.level == 'fatal') {
@@ -1118,6 +1152,11 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
           }
         })),
       stream.error.listen((String event) {
+        PlayDebugLog.log(
+          'error',
+          '$event | isBuffering=${isBuffering.value} buffered=${buffered.value} pos=${player.state.position.inMilliseconds}ms',
+        );
+        PlayDebugLog.flush();
         if (dataSource is FileSource &&
             event.startsWith("Failed to open file")) {
           return;
@@ -1145,6 +1184,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
               // if (kDebugMode) {
               //   debugPrint("_buffered.value: ${_buffered.value}");
               // }
+              PlayDebugLog.log(
+                'retry-check',
+                'isBuffering=${isBuffering.value} buffered=${buffered.value} -> ${isBuffering.value && buffered.value == 0 ? 'refreshPlayer' : 'skip'}',
+              );
               if (isBuffering.value && buffered.value == 0) {
                 SmartDialog.showToast(
                   '视频链接打开失败，重试中',
