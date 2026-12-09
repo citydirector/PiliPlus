@@ -42,8 +42,15 @@ abstract final class PlayDebugLog {
     return _dir = d.path;
   }
 
-  static Future<String> mpvLogFile() async =>
-      path.join(await dir(), 'mpv_$_stamp.log');
+  static int _mpvSeq = 0;
+
+  /// 每创建一次播放器换一个文件，mpv 打开 log-file 会截断旧内容
+  static Future<String> mpvLogFile() async {
+    final d = await dir();
+    _mpvSeq++;
+    log('mpv-log', 'seq=$_mpvSeq');
+    return path.join(d, 'mpv_${_stamp}_${_mpvSeq.toString().padLeft(2, '0')}.log');
+  }
 
   static Future<void> init() async {
     if (_sink != null) return;
@@ -88,10 +95,17 @@ abstract final class PlayDebugLog {
         SmartDialog.showToast('没有日志文件：$d');
         return;
       }
-      // 当前这次启动的一对日志，再加上一次的一对，最多 4 个
+      // 优先当前这次启动的日志（事件日志 + 各个 mpv 日志），最多 6 个
       await SharePlus.instance.share(
         ShareParams(
-          files: files.take(4).map((f) => XFile(f.path)).toList(),
+          files: files
+              .map((f) => f.path)
+              .where((p) => path.basename(p).contains(_stamp ?? ''))
+              .followedBy(files.map((f) => f.path))
+              .toSet()
+              .take(6)
+              .map(XFile.new)
+              .toList(),
           sharePositionOrigin: await ShareUtils.sharePositionOrigin,
         ),
       );

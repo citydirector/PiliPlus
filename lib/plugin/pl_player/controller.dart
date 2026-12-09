@@ -1173,7 +1173,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
             event.startsWith("Can not open external file https://") ||
             //tcp: ffurl_read returned 0xdfb9b0bb
             //tcp: ffurl_read returned 0xffffff99
-            event.startsWith('tcp: ffurl_read returned ')) {
+            event.startsWith('tcp: ffurl_read returned ') ||
+            // patch/range-request: 连接被对端关闭，如 tls: mbedtls_ssl_read returned -0x0
+            event.startsWith('tls: ')) {
+          final posAtError = player.state.position;
           EasyThrottle.throttle(
             'controllerStream.error.listen',
             const Duration(milliseconds: 10000),
@@ -1184,11 +1187,21 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
               // if (kDebugMode) {
               //   debugPrint("_buffered.value: ${_buffered.value}");
               // }
+              // patch/range-request: 原来只在 isBuffering && buffered==0 时重试，
+              // 播放中途断流不会恢复。改为：3 秒内进度没动、也没播完，就重开当前位置。
+              final st = player.state;
+              final stalled =
+                  !st.completed &&
+                  st.position == posAtError &&
+                  (isBuffering.value ||
+                      st.playing ||
+                      posAtError == Duration.zero);
+              final retry = (isBuffering.value && buffered.value == 0) || stalled;
               PlayDebugLog.log(
                 'retry-check',
-                'isBuffering=${isBuffering.value} buffered=${buffered.value} -> ${isBuffering.value && buffered.value == 0 ? 'refreshPlayer' : 'skip'}',
+                'isBuffering=${isBuffering.value} buffered=${buffered.value} playing=${st.playing} posAtError=${posAtError.inMilliseconds}ms posNow=${st.position.inMilliseconds}ms -> ${retry ? 'refreshPlayer' : 'skip'}',
               );
-              if (isBuffering.value && buffered.value == 0) {
+              if (retry) {
                 SmartDialog.showToast(
                   '视频链接打开失败，重试中',
                   displayTime: const Duration(milliseconds: 500),
