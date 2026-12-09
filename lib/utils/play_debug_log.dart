@@ -9,8 +9,12 @@
 import 'dart:io';
 
 import 'package:PiliPlus/utils/path_utils.dart';
+import 'package:PiliPlus/utils/share_utils.dart';
+import 'package:PiliPlus/utils/utils.dart';
+import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 
 abstract final class PlayDebugLog {
   static String? _dir;
@@ -47,6 +51,53 @@ abstract final class PlayDebugLog {
     _sink = File(path.join(d, 'events_$_stamp.log'))
         .openWrite(mode: FileMode.append);
     log('init', 'requestSize=$requestSize dir=$d');
+    await _sink!.flush();
+    // 每次启动只提示一次，确认日志确实在写
+    SmartDialog.showToast('调试日志已开启：$d');
+  }
+
+  /// 视频页 更多 -> 导出播放日志。
+  /// Android 11+ 的文件管理器多半看不到 Android/data，所以直接走系统分享；
+  /// 桌面端打开日志文件夹。
+  static Future<void> export() async {
+    try {
+      await flush();
+      final d = await dir();
+      if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+        Utils.copyText(d);
+        await Process.run(
+          Platform.isWindows
+              ? 'explorer'
+              : Platform.isMacOS
+              ? 'open'
+              : 'xdg-open',
+          [d],
+        );
+        return;
+      }
+      final files =
+          Directory(d)
+              .listSync()
+              .whereType<File>()
+              .where((f) => f.path.endsWith('.log'))
+              .toList()
+            ..sort(
+              (a, b) => b.statSync().modified.compareTo(a.statSync().modified),
+            );
+      if (files.isEmpty) {
+        SmartDialog.showToast('没有日志文件：$d');
+        return;
+      }
+      // 当前这次启动的一对日志，再加上一次的一对，最多 4 个
+      await SharePlus.instance.share(
+        ShareParams(
+          files: files.take(4).map((f) => XFile(f.path)).toList(),
+          sharePositionOrigin: await ShareUtils.sharePositionOrigin,
+        ),
+      );
+    } catch (e) {
+      SmartDialog.showToast('导出日志失败：$e');
+    }
   }
 
   static void log(String tag, String msg) {

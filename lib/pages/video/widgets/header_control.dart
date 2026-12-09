@@ -46,6 +46,7 @@ import 'package:PiliPlus/utils/image_utils.dart';
 import 'package:PiliPlus/utils/ios/pip_helper.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
+import 'package:PiliPlus/utils/play_debug_log.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
@@ -749,6 +750,15 @@ class HeaderControlState extends State<HeaderControl>
                     leading: const Icon(Icons.info_outline, size: 20),
                     onTap: () => showPlayerInfo(context, player: player),
                   ),
+                ListTile(
+                  dense: true,
+                  title: const Text('导出播放日志', style: titleStyle),
+                  leading: const Icon(Icons.bug_report_outlined, size: 20),
+                  onTap: () {
+                    Get.back();
+                    PlayDebugLog.export();
+                  },
+                ),
                 ListTile(
                   dense: true,
                   onTap: () {
