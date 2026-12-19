@@ -1,4 +1,4 @@
-name: Patch test (Win x64 + Android arm64)
+name: Patch test (Android arm64 debuggable)
 
 on:
     push:
@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
     android_arm64:
-        name: Android arm64 (dev, side-by-side)
+        name: Android arm64 (dev, debuggable)
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@v7
@@ -46,20 +46,22 @@ jobs:
 
             # dev=1: 包名加 .dev、应用名 PiliPlus dev，可与正式版并存
             - name: Build apk
-              run: flutter build apk --release --target-platform android-arm64 --split-per-abi --android-project-arg dev=1 --dart-define-from-file=pili_release.json --no-pub
+              run: flutter build apk --release --target-platform android-arm64 --split-per-abi --android-project-arg dev=1 --android-project-arg debuggable=1 --dart-define-from-file=pili_release.json --no-pub
+
+            - name: Verify debuggable flag
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  aapt2="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n1)/aapt2"
+                  "$aapt2" dump xmltree --file AndroidManifest.xml build/app/outputs/flutter-apk/app-arm64-v8a-release.apk | grep -E 'debuggable.*=(true|0xffffffff)'
 
             - name: Rename
               shell: bash
-              run: mv build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "PiliPlus_dev_${{ env.version }}_arm64-v8a.apk"
+              run: mv build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "PiliPlus_dev_debuggable_${{ env.version }}_arm64-v8a.apk"
 
             - uses: actions/upload-artifact@v7
               with:
                   archive: false
-                  name: Android_arm64-v8a_dev
-                  path: PiliPlus_dev_*_arm64-v8a.apk
+                  name: Android_arm64-v8a_dev_debuggable
+                  path: PiliPlus_dev_debuggable_*_arm64-v8a.apk
 
-    win_x64:
-        uses: ./.github/workflows/win_x64.yml
-        permissions: write-all
-        with:
-            tag: ""

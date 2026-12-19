@@ -37,6 +37,11 @@ android {
 
     packagingOptions.jniLibs.useLegacyPackaging = true
 
+    // debuggable=1: keep native symbols so LLDB backtraces resolve function names
+    if (project.hasProperty("debuggable")) {
+        packagingOptions.jniLibs.keepDebugSymbols += "**/*.so"
+    }
+
     val keyProperties = Properties().also {
         val properties = rootProject.file("key.properties")
         if (properties.exists())
@@ -77,6 +82,10 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            // debuggable=1: allow run-as and debugger attach on an AOT release build
+            if (project.hasProperty("debuggable")) {
+                isDebuggable = true
+            }
         }
         debug {
             applicationIdSuffix = ".debug"
