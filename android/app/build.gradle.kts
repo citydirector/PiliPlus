@@ -37,8 +37,12 @@ android {
 
     packagingOptions.jniLibs.useLegacyPackaging = true
 
-    // debuggable=1: keep native symbols so LLDB backtraces resolve function names
+    // debuggable=1: mark the AOT release APK debuggable through a manifest overlay.
+    // Setting isDebuggable on the build type would switch Flutter to debug (JIT) mode.
     if (project.hasProperty("debuggable")) {
+        sourceSets.getByName("release").manifest.srcFile("src/debuggable/AndroidManifest.xml")
+        lint { disable += "HardcodedDebugMode" }
+        // Keep native symbols so LLDB backtraces resolve function names
         packagingOptions.jniLibs.keepDebugSymbols += "**/*.so"
     }
 
@@ -82,10 +86,6 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // debuggable=1: allow run-as and debugger attach on an AOT release build
-            if (project.hasProperty("debuggable")) {
-                isDebuggable = true
-            }
         }
         debug {
             applicationIdSuffix = ".debug"
