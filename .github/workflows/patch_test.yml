@@ -65,8 +65,9 @@ jobs:
               working-directory: buildscripts
               shell: bash
               run: |
-                  set -euo pipefail
+                  # depinfo.sh 会读取未定义的变量，必须在 set -u 之前加载
                   source include/depinfo.sh
+                  set -euo pipefail
                   bin="$ANDROID_HOME/ndk/$v_ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
                   work="$RUNNER_TEMP/libmpv"
                   new=prefix/arm64-v8a/lib/libmpv.so
