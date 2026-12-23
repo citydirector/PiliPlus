@@ -408,6 +408,7 @@ class AudioController extends GetxController
     player = await Player.create(
       configuration: PlayerConfiguration(
         options: {
+          'tls-verify': 'no',
           if (Platform.isAndroid) 'ao': Pref.audioOutput,
           ...Pref.initBuffer(),
         },

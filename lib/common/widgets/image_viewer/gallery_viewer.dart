@@ -115,7 +115,9 @@ class _GalleryViewerState extends State<GalleryViewer>
 
   Future<void> _initPlayer() async {
     assert(_player == null);
-    final player = await Player.create();
+    final player = await Player.create(
+      configuration: const PlayerConfiguration(options: {'tls-verify': 'no'}),
+    );
     _videoController = await VideoController.create(player);
     if (!mounted) {
       player.dispose();

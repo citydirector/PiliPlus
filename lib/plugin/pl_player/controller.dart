@@ -845,6 +845,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     assert(_videoPlayerController == null);
     final opt = {
       'video-sync': Pref.videoSync,
+      // mpv 0.42 默认校验证书，安卓版 libmpv 不带根证书，HTTPS 会全部失败
+      'tls-verify': 'no',
       if (Platform.isAndroid) 'ao': Pref.audioOutput,
     };
     final autosync = Pref.autosync;
