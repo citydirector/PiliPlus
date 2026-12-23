@@ -12,9 +12,102 @@ concurrency:
     group: patch-test-${{ github.ref }}
     cancel-in-progress: true
 
+env:
+    # media_kit 使用的预编译 libmpv。只替换其中的 libmpv.so，其余 so 保持原样
+    LIBMPV_BUILD_REPO: My-Responsitories/libmpv-android-video-build
+    LIBMPV_BUILD_REF: 8e50ecc027cd2443a3ef9b1a87991d37f1acdc41
+    LIBMPV_JAR_URL: https://github.com/My-Responsitories/libmpv-android-video-build/releases/download/20260906/default-arm64-v8a.jar
+    LIBMPV_JAR_SHA256: 98df6410375cc7a4be7e6eff56f9ccd88fa52678973cc23bcf7e934ab8c8682d
+    MPV_VERSION: "0.42.0"
+    # mpv 0.42.0 要求 libplacebo >= 7.387.0
+    LIBPLACEBO_VERSION: "7.387.0"
+
 jobs:
+    libmpv_arm64:
+        name: libmpv (arm64)
+        runs-on: ubuntu-22.04
+        permissions:
+            contents: read
+        steps:
+            - name: Checkout libmpv build scripts
+              uses: actions/checkout@v7
+              with:
+                  repository: ${{ env.LIBMPV_BUILD_REPO }}
+                  ref: ${{ env.LIBMPV_BUILD_REF }}
+                  persist-credentials: false
+
+            - uses: actions/setup-java@v5
+              with:
+                  distribution: "temurin"
+                  java-version: "21"
+
+            - name: Build libmpv
+              working-directory: buildscripts
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  sed -i \
+                      -e "s/^v_mpv=.*/v_mpv=$MPV_VERSION/" \
+                      -e "s/^v_libplacebo=.*/v_libplacebo=$LIBPLACEBO_VERSION/" \
+                      include/depinfo.sh
+                  # 分段 Range 依赖 lavf 的 http 协议选项，不能切到 libcurl 后端
+                  sed -i 's/-Dvulkan=disabled/& -Dlibcurl=disabled/' scripts/mpv.sh
+                  grep -q -- '-Dlibcurl=disabled' scripts/mpv.sh
+                  mkdir sdk
+                  ln -s "$ANDROID_HOME" sdk/android-sdk-linux
+                  cp flavors/default.sh scripts/ffmpeg.sh
+                  find . -maxdepth 3 -name '*.sh' -exec chmod +x {} +
+                  ./download.sh
+                  ./patch.sh
+                  ./build.sh --arch arm64
+
+            - name: Repack jar
+              working-directory: buildscripts
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  source include/depinfo.sh
+                  bin="$ANDROID_HOME/ndk/$v_ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+                  work="$RUNNER_TEMP/libmpv"
+                  new=prefix/arm64-v8a/lib/libmpv.so
+                  old="$work/jar/lib/arm64-v8a/libmpv.so"
+                  mkdir -p "$work/jar" "$work/symbols"
+                  curl -fsSL --retry 3 -o "$work/upstream.jar" "$LIBMPV_JAR_URL"
+                  echo "$LIBMPV_JAR_SHA256  $work/upstream.jar" | sha256sum -c -
+                  unzip -q "$work/upstream.jar" -d "$work/jar"
+
+                  # 旧库导出的 mpv_* 接口必须全部保留
+                  exports() { "$bin/llvm-nm" -D --defined-only "$1" | awk '$NF ~ /^mpv_/ {print $NF}' | sort; }
+                  exports "$old" > "$work/old.txt"
+                  exports "$new" > "$work/new.txt"
+                  test -s "$work/old.txt"
+                  comm -23 "$work/old.txt" "$work/new.txt" | tee "$work/missing.txt"
+                  test ! -s "$work/missing.txt"
+                  grep -aqF "v$MPV_VERSION" "$new"
+                  echo '--- NEEDED old'; "$bin/llvm-readelf" -d "$old" | grep NEEDED
+                  echo '--- NEEDED new'; "$bin/llvm-readelf" -d "$new" | grep NEEDED
+
+                  cp -fL "$new" "$old"
+                  (cd "$work/jar" && zip -q -r "$work/default-arm64-v8a.jar" lib)
+                  cp -L deps/mpv/_build-arm64/libmpv.so "$work/symbols/"
+                  ls -l "$old" "$work/symbols/libmpv.so" "$work/default-arm64-v8a.jar"
+
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: libmpv_arm64-v8a
+                  path: ${{ runner.temp }}/libmpv/default-arm64-v8a.jar
+                  if-no-files-found: error
+
+            # 未剥离符号的同一份构建，用于把崩溃或卡死的地址还原成函数名
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: libmpv_arm64-v8a_symbols
+                  path: ${{ runner.temp }}/libmpv/symbols/libmpv.so
+                  if-no-files-found: error
+
     android_arm64:
         name: Android arm64 (dev, debuggable)
+        needs: libmpv_arm64
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@v7
@@ -40,6 +133,25 @@ jobs:
               shell: pwsh
               run: lib/scripts/patch.ps1 android
 
+            - uses: actions/download-artifact@v8
+              with:
+                  name: libmpv_arm64-v8a
+                  path: ${{ runner.temp }}/libmpv
+
+            # media_kit 在 Gradle 阶段按写死的地址和校验和下载 jar，这里改指向上一个任务的产物
+            - name: Use the libmpv built above
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  jar="$RUNNER_TEMP/libmpv/default-arm64-v8a.jar"
+                  sha=$(sha256sum "$jar" | cut -d' ' -f1)
+                  root=$(jq -r '.packages[] | select(.name == "media_kit_libs_android_video") | .rootUri' .dart_tool/package_config.json)
+                  gradle="${root#file://}/android/build.gradle"
+                  grep -qF "$LIBMPV_JAR_URL" "$gradle"
+                  grep -qF "$LIBMPV_JAR_SHA256" "$gradle"
+                  sed -i -e "s|$LIBMPV_JAR_URL|file://$jar|" -e "s|$LIBMPV_JAR_SHA256|$sha|" "$gradle"
+                  grep -F 'arm64-v8a' "$gradle"
+
             - name: Set and Extract version
               shell: pwsh
               run: lib/scripts/build.ps1 android
@@ -54,6 +166,16 @@ jobs:
                   set -euo pipefail
                   aapt2="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n1)/aapt2"
                   "$aapt2" dump xmltree --file AndroidManifest.xml build/app/outputs/flutter-apk/app-arm64-v8a-release.apk | grep -E 'debuggable.*=(true|0xffffffff)'
+
+            - name: Verify bundled libmpv
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  so=lib/arm64-v8a/libmpv.so
+                  want=$(unzip -p "$RUNNER_TEMP/libmpv/default-arm64-v8a.jar" $so | sha256sum)
+                  got=$(unzip -p build/app/outputs/flutter-apk/app-arm64-v8a-release.apk $so | sha256sum)
+                  echo "want $want"; echo "got  $got"
+                  test "$want" = "$got"
 
             - name: Rename
               shell: bash
